@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download Results</title>
+    <style>
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Noto Sans"; margin: 40px; color: #0f172a; background: #fafafa; }
+      .container { max-width: 860px; margin: 0 auto; }
+      .card { background: white; border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+      h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; }
+      .sub { margin: 0 0 20px; color: #475569; font-size: 14px; }
+      .section { margin-top: 20px; }
+      .section h2 { font-size: 14px; font-weight: 600; color: #334155; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+      a.button { display: inline-flex; align-items: center; justify-content: center; background: #111827; color: white; text-decoration: none; padding: 10px 14px; border-radius: 10px; transition: background .15s ease; }
+      a.button:hover { background: #0b1220; }
+      .footer { margin-top: 18px; font-size: 14px; }
+      .back { text-decoration: none; color: #334155; }
+      .back:hover { text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="card">
+        <h1>Your files are ready</h1>
+        <p class="sub">Choose any of the generated reports to download.</p>
+
+        <div class="section">
+          <h2>Religious (Rel)</h2>
+          <div class="grid">
+            {% if has_nm %}
+              <a class="button" href="/download/{{ token }}/NM">Rel = NM</a>
+            {% endif %}
+            {% if has_m %}
+              <a class="button" href="/download/{{ token }}/M">Rel = M</a>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if sl_labels and sl_labels|length > 0 %}
+          <div class="section">
+            <h2>Second Language (SL)</h2>
+            <div class="grid">
+              {% for label in sl_labels %}
+                <a class="button" href="/download/{{ token }}/SL_{{ label }}">SL = {{ label }}</a>
+              {% endfor %}
+            </div>
+          </div>
+          {% if subject_labels and subject_labels|length > 0 %}
+            <div class="section">
+              <h2>Subjects (after Sec)</h2>
+              {% for subj, values in subject_labels.items() %}
+                <h3 style="margin: 6px 0 8px; font-size: 13px; color: #475569;">{{ subj }}</h3>
+                <div class="grid" style="margin-bottom: 8px;">
+                  {% for val in values %}
+                    <a class="button" href="/download/{{ token }}/SUB_{{ subj }}_{{ val | replace(' ', '_') }}">{{ subj }} = {{ val }}</a>
+                  {% endfor %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endif %}
+
+        <div class="footer">
+          <a class="back" href="/">← Back to upload</a>
+        </div>
+      </div>
+    </div>
+  </body>
+  </html>
+
+
