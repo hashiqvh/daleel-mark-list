@@ -79,7 +79,8 @@ def create_app() -> Flask:
 
         # Generate SL-language specific files dynamically based on values in marks file
         dynamic_sl_paths = {}
-        dynamic_subject_paths = {}
+        dynamic_subject_col_paths = {}
+        subject_columns = []
         if marks_path and os.path.exists(marks_path):
             try:
                 import pandas as pd  # local import to avoid import at module load time  # pyright: ignore[reportMissingImports]
@@ -123,7 +124,7 @@ def create_app() -> Flask:
                             if p and os.path.exists(p):
                                 dynamic_sl_paths[v] = p
 
-                    # Build dynamic subject filters: all columns after 'Sec'
+                    # Build dynamic subject files: per column after 'Sec'
                     # Find 'Sec' index case-insensitive
                     sec_idx = None
                     for idx, c in enumerate(list(marks_df.columns)):
@@ -132,26 +133,39 @@ def create_app() -> Flask:
                             break
                     if sec_idx is not None and sec_idx + 1 < len(marks_df.columns):
                         after_sec_cols = list(marks_df.columns)[sec_idx + 1 :]
+                        # Identify core columns from merged_df
+                        def find_col_ci(df, target):
+                            t = str(target).strip().lower()
+                            for c in df.columns:
+                                if str(c).strip().lower() == t:
+                                    return c
+                            return None
+                        daleel_ci = find_col_ci(merged_df, "Daleel number2")
+                        name_ci = find_col_ci(merged_df, "Student Name In English")
+                        if name_ci is None:
+                            for c in merged_df.columns:
+                                if "name" in str(c).strip().lower():
+                                    name_ci = c
+                                    break
+                        division_ci = None
+                        for cand in ["Division code","Division Code","division code","division","division id","section code","class code"]:
+                            division_ci = find_col_ci(merged_df, cand)
+                            if division_ci:
+                                break
+                        core_cols = [c for c in [daleel_ci, name_ci, division_ci] if c]
                         for subj_col in after_sec_cols:
-                            series = marks_df[subj_col].dropna().astype(str).map(lambda s: s.strip()).replace("", None).dropna()
-                            # Limit explosion by capping to 25 unique values
-                            unique_vals = sorted(list({v for v in series}))[:25]
-                            for v in unique_vals:
-                                safe_col = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(subj_col))
-                                safe_val = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in v)
-                                out_path = os.path.join(base_dir, f"output_SUB_{safe_col}_{safe_val}.xlsx")
-                                # Filter on merged_df by subject column value
-                                subj_col_merged = None
-                                for c in merged_df.columns:
-                                    if str(c).strip().lower() == str(subj_col).strip().lower():
-                                        subj_col_merged = c
-                                        break
-                                p = ""
-                                if subj_col_merged:
-                                    mask = merged_df[subj_col_merged].astype(str).str.strip().str.casefold() == str(v).strip().casefold()
-                                    p = write_filtered(merged_df[mask], f"output_SUB_{safe_col}_{safe_val}.xlsx")
-                                if p and os.path.exists(p):
-                                    dynamic_subject_paths.setdefault(str(subj_col), {})[v] = p
+                            subj_ci = None
+                            for c in merged_df.columns:
+                                if str(c).strip().lower() == str(subj_col).strip().lower():
+                                    subj_ci = c
+                                    break
+                            if subj_ci is None:
+                                continue
+                            safe_subj = "".join(ch if str(ch).isalnum() or ch in ("-", "_") else "_" for ch in str(subj_col))
+                            p = write_filtered(merged_df[[*core_cols, subj_ci]], f"output_SUBCOL_{safe_subj}.xlsx")
+                            if p and os.path.exists(p):
+                                dynamic_subject_col_paths[str(subj_col)] = p
+                                subject_columns.append(str(subj_col))
             except Exception:
                 # If anything goes wrong, skip dynamic SL generation silently
                 dynamic_sl_paths = {}
@@ -164,10 +178,9 @@ def create_app() -> Flask:
         # Add dynamic SL files
         for label, p in dynamic_sl_paths.items():
             files[f"SL_{label}"] = p
-        # Add dynamic Subject files
-        for subj, value_to_path in dynamic_subject_paths.items():
-            for val, p in value_to_path.items():
-                files[f"SUB_{subj}_{val}"] = p
+        # Add dynamic Subject files (column-based)
+        for subj, p in dynamic_subject_col_paths.items():
+            files[f"SUBCOL_{subj}"] = p
 
         if not files:
             # Fallback: write single merged file
@@ -183,7 +196,7 @@ def create_app() -> Flask:
         TOKEN_STORE[token] = {
             "files": files,
             "sl_labels": list(dynamic_sl_paths.keys()),
-            "subject_labels": {k: list(v.keys()) for k, v in dynamic_subject_paths.items()},
+            "subject_columns": subject_columns,
         }
         return redirect(url_for("result", token=token))
 
@@ -194,14 +207,14 @@ def create_app() -> Flask:
             abort(404)
         files = entry["files"]
         sl_labels = entry.get("sl_labels", [])
-        subject_labels = entry.get("subject_labels", {})
+        subject_columns = entry.get("subject_columns", [])
         return render_template(
             "result.html",
             token=token,
             has_nm=("NM" in files),
             has_m=("M" in files),
             sl_labels=sl_labels,
-            subject_labels=subject_labels,
+            subject_columns=subject_columns,
         )
 
     @app.get("/download/<token>/<which>")

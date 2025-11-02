@@ -1,3 +1,144 @@
+import argparse
+import os
+import re
+from typing import Optional, Tuple, List
+
+import pandas as pd
+
+
+def looks_like_english(text: str) -> bool:
+    if not isinstance(text, str):
+        return False
+    # Contains at least one ASCII letter
+    has_latin = re.search(r"[A-Za-z]", text) is not None
+    if not has_latin:
+        return False
+    # Avoid if it contains Arabic range heavily (basic filter)
+    has_arabic = re.search(r"[\u0600-\u06FF]", text) is not None
+    return has_latin and not has_arabic
+
+
+def score_series_as_english(series: pd.Series) -> float:
+    if series is None or series.empty:
+        return 0.0
+    non_null = series.dropna()
+    if non_null.empty:
+        return 0.0
+    values = non_null.astype(str).head(1000)  # sample to limit cost
+    if values.empty:
+        return 0.0
+    matches = values.apply(looks_like_english)
+    return float(matches.mean())
+
+
+def pick_english_name_column(df: pd.DataFrame) -> Optional[str]:
+    if df is None or df.empty:
+        return None
+
+    # Normalize headers: lower-case, trim, collapse internal spaces
+    def norm_header(h: str) -> str:
+        h = str(h).strip().lower()
+        h = re.sub(r"\s+", " ", h)
+        return h
+
+    normalized_cols = {col: norm_header(col) for col in df.columns}
+
+    # 1) Strong header keyword heuristics
+    preferred_keywords = [
+        ("name", "english"),
+        ("student", "english"),
+        ("student name", "english"),
+        ("full name", "english"),
+        ("name in english", None),
+        ("english name", None),
+    ]
+
+    # 0) Exact header match priority (e.g., "Student Name In English")
+    exact_targets = {
+        "student name in english",
+        "student name (in english)",
+        "name in english",
+        "english name",
+    }
+    for col, norm in normalized_cols.items():
+        if norm in exact_targets:
+            return col
+
+    for col, norm in normalized_cols.items():
+        for k1, k2 in preferred_keywords:
+            if k2 is None:
+                if k1 in norm:
+                    return col
+            else:
+                if k1 in norm and k2 in norm:
+                    return col
+
+    # 2) If there is any column that has "name" and not Arabic hint, prefer it
+    name_like = [
+        col for col, norm in normalized_cols.items() if "name" in norm
+    ]
+    if name_like:
+        # Rank by english-looking content
+        best_col = None
+        best_score = -1.0
+        for col in name_like:
+            score = score_series_as_english(df[col])
+            if score > best_score:
+                best_score = score
+                best_col = col
+        if best_score > 0:  # at least some english content
+            return best_col
+
+    # 3) Fallback: score all columns, choose best if it looks reasonable
+    best_col = None
+    best_score = 0.0
+    for col in df.columns:
+        score = score_series_as_english(df[col])
+        if score > best_score:
+            best_score = score
+            best_col = col
+    if best_score >= 0.3:  # threshold so we don't pick a bad column
+        return best_col
+
+    return None
+
+
+def pick_column_by_exact_label(df: pd.DataFrame, target_label: str) -> Optional[str]:
+    if df is None or df.empty:
+        return None
+    def norm_header(h: str) -> str:
+        h = str(h).strip().lower()
+        h = re.sub(r"\s+", " ", h)
+        return h
+    normalized_cols = {col: norm_header(col) for col in df.columns}
+    target_norm = norm_header(target_label)
+    for col, norm in normalized_cols.items():
+        if norm == target_norm:
+            return col
+    return None
+
+
+def read_all_sheets_as_candidates(path: str) -> Tuple[pd.DataFrame, str]:
+    # Read all sheets, try to pick best from the first sheet that yields a good column
+    xl = pd.ExcelFile(path)
+    for sheet_name in xl.sheet_names:
+        df = xl.parse(sheet_name=sheet_name, dtype=str)
+        if not df.empty:
+            return df, sheet_name
+    # If all empty, return empty from first sheet
+    return pd.DataFrame(), xl.sheet_names[0] if xl.sheet_names else "Sheet1"
+
+
+def normalize_key(value: str) -> str:
+    if value is None:
+        return ""
+    s = str(value)
+    # Remove spaces and non-alphanumerics, upper-case, strip leading zeros
+    s = re.sub(r"[^0-9A-Za-z]", "", s).upper()
+    s = s.lstrip("0")
+    return s
+
+
 def build_merged_dataframe(
     input_path: str,
     merge_marks_path: Optional[str] = None,
@@ -162,146 +303,9 @@ def build_merged_dataframe(
     if subset_cols:
         result = result.dropna(how="all", subset=subset_cols)
     return result
-import argparse
-import os
-import re
+
+
 import zipfile
-from typing import Optional, Tuple, List
-
-import pandas as pd
-
-
-def looks_like_english(text: str) -> bool:
-    if not isinstance(text, str):
-        return False
-    # Contains at least one ASCII letter
-    has_latin = re.search(r"[A-Za-z]", text) is not None
-    if not has_latin:
-        return False
-    # Avoid if it contains Arabic range heavily (basic filter)
-    has_arabic = re.search(r"[\u0600-\u06FF]", text) is not None
-    return has_latin and not has_arabic
-
-
-def score_series_as_english(series: pd.Series) -> float:
-    if series is None or series.empty:
-        return 0.0
-    non_null = series.dropna()
-    if non_null.empty:
-        return 0.0
-    values = non_null.astype(str).head(1000)  # sample to limit cost
-    if values.empty:
-        return 0.0
-    matches = values.apply(looks_like_english)
-    return float(matches.mean())
-
-
-def pick_english_name_column(df: pd.DataFrame) -> Optional[str]:
-    if df is None or df.empty:
-        return None
-
-    # Normalize headers: lower-case, trim, collapse internal spaces
-    def norm_header(h: str) -> str:
-        h = str(h).strip().lower()
-        h = re.sub(r"\s+", " ", h)
-        return h
-
-    normalized_cols = {col: norm_header(col) for col in df.columns}
-
-    # 1) Strong header keyword heuristics
-    preferred_keywords = [
-        ("name", "english"),
-        ("student", "english"),
-        ("student name", "english"),
-        ("full name", "english"),
-        ("name in english", None),
-        ("english name", None),
-    ]
-
-    # 0) Exact header match priority (e.g., "Student Name In English")
-    exact_targets = {
-        "student name in english",
-        "student name (in english)",
-        "name in english",
-        "english name",
-    }
-    for col, norm in normalized_cols.items():
-        if norm in exact_targets:
-            return col
-
-    for col, norm in normalized_cols.items():
-        for k1, k2 in preferred_keywords:
-            if k2 is None:
-                if k1 in norm:
-                    return col
-            else:
-                if k1 in norm and k2 in norm:
-                    return col
-
-    # 2) If there is any column that has "name" and not Arabic hint, prefer it
-    name_like = [
-        col for col, norm in normalized_cols.items() if "name" in norm
-    ]
-    if name_like:
-        # Rank by english-looking content
-        best_col = None
-        best_score = -1.0
-        for col in name_like:
-            score = score_series_as_english(df[col])
-            if score > best_score:
-                best_score = score
-                best_col = col
-        if best_score > 0:  # at least some english content
-            return best_col
-
-    # 3) Fallback: score all columns, choose best if it looks reasonable
-    best_col = None
-    best_score = 0.0
-    for col in df.columns:
-        score = score_series_as_english(df[col])
-        if score > best_score:
-            best_score = score
-            best_col = col
-    if best_score >= 0.3:  # threshold so we don't pick a bad column
-        return best_col
-
-    return None
-
-
-def pick_column_by_exact_label(df: pd.DataFrame, target_label: str) -> Optional[str]:
-    if df is None or df.empty:
-        return None
-    def norm_header(h: str) -> str:
-        h = str(h).strip().lower()
-        h = re.sub(r"\s+", " ", h)
-        return h
-    normalized_cols = {col: norm_header(col) for col in df.columns}
-    target_norm = norm_header(target_label)
-    for col, norm in normalized_cols.items():
-        if norm == target_norm:
-            return col
-    return None
-
-
-def read_all_sheets_as_candidates(path: str) -> Tuple[pd.DataFrame, str]:
-    # Read all sheets, try to pick best from the first sheet that yields a good column
-    xl = pd.ExcelFile(path)
-    for sheet_name in xl.sheet_names:
-        df = xl.parse(sheet_name=sheet_name, dtype=str)
-        if not df.empty:
-            return df, sheet_name
-    # If all empty, return empty from first sheet
-    return pd.DataFrame(), xl.sheet_names[0] if xl.sheet_names else "Sheet1"
-
-
-def normalize_key(value: str) -> str:
-    if value is None:
-        return ""
-    s = str(value)
-    # Remove spaces and non-alphanumerics, upper-case, strip leading zeros
-    s = re.sub(r"[^0-9A-Za-z]", "", s).upper()
-    s = s.lstrip("0")
-    return s
 
 
 def extract_english_names(

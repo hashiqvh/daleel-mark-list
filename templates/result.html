@@ -47,17 +47,14 @@
               {% endfor %}
             </div>
           </div>
-          {% if subject_labels and subject_labels|length > 0 %}
+          {% if subject_columns and subject_columns|length > 0 %}
             <div class="section">
               <h2>Subjects (after Sec)</h2>
-              {% for subj, values in subject_labels.items() %}
-                <h3 style="margin: 6px 0 8px; font-size: 13px; color: #475569;">{{ subj }}</h3>
-                <div class="grid" style="margin-bottom: 8px;">
-                  {% for val in values %}
-                    <a class="button" href="/download/{{ token }}/SUB_{{ subj }}_{{ val | replace(' ', '_') }}">{{ subj }} = {{ val }}</a>
-                  {% endfor %}
-                </div>
-              {% endfor %}
+              <div class="grid">
+                {% for subj in subject_columns %}
+                  <a class="button" href="/download/{{ token }}/SUBCOL_{{ subj|replace(' ', '_') }}">{{ subj }}</a>
+                {% endfor %}
+              </div>
             </div>
           {% endif %}
         {% endif %}
